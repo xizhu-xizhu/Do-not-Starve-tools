@@ -144,12 +144,16 @@ case "$cmd" in
         ;;
     cluster)
         sub="${1:-show}"; shift || true
-        id="${1:-$DST_DEFAULT_ID}"
         case "$sub" in
-            init)  shift || true; cluster_init "${1:-$DST_DEFAULT_ID}" ;;
-            show)  cluster_show "$id" ;;
-            set)   shift || true; cluster_set "$id" "$@" ;;
-            *) die "用法：dstctl cluster [init|show|set] [实例]" ;;
+            init)
+                cluster_init "${1:-$DST_DEFAULT_ID}" ;;
+            show)
+                cluster_show "${1:-$DST_DEFAULT_ID}" ;;
+            set)
+                _id="${1:-$DST_DEFAULT_ID}"; shift || true
+                cluster_set "$_id" "$@" ;;
+            *)
+                die "用法：dstctl cluster [init|show|set] [实例]" ;;
         esac
         ;;
     mod|mods)

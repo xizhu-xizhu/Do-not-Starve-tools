@@ -14,11 +14,20 @@ server_bin() {
     else echo ""; fi
 }
 
-# 组装运行环境（外部 glibc 运行时优先）
+# 组装运行环境
+# 优先挂载外部 glibc 运行时（老系统），并把服务端自带的 lib64/lib32 加进去
 server_env_prefix() {
     local rt="$DST_ROOT/runtime"
-    if [ -d "$rt/usr/lib" ]; then
-        echo "LD_LIBRARY_PATH=$rt/usr/lib:$rt/lib:${LD_LIBRARY_PATH:-}"
+    local arch_lib="$DST_SERVER_DIR/bin64/lib64"
+    [ -d "$arch_lib" ] || arch_lib="$DST_SERVER_DIR/bin/lib32"
+
+    local parts=()
+    [ -d "$rt/usr/lib" ] && parts+=("$rt/usr/lib" "$rt/lib")
+    [ -d "$arch_lib" ] && parts+=("$arch_lib")
+    [ -n "${LD_LIBRARY_PATH:-}" ] && parts+=("$LD_LIBRARY_PATH")
+
+    if [ ${#parts[@]} -gt 0 ]; then
+        echo "LD_LIBRARY_PATH=$(IFS=:; echo "${parts[*]}")"
     fi
 }
 
@@ -56,33 +65,55 @@ server_start_shard() {
         screen -dmS "$sess" "$(basename "$bin")" \
             -conf_dir "DST_${id}" -shard "$shard"
     ) || die "启动 $shard 失败"
+
+    # 秒退检测：给 3 秒，若会话已消失则大概率配置/令牌有问题
+    sleep 3
+    if ! screen_exists "$sess"; then
+        err "[$shard] 启动后立即退出。日志尾部："
+        echo "-----"
+        tail -n 15 "$cdir/$shard/server_log.txt" 2>/dev/null || echo "（无日志）"
+        echo "-----"
+        warn "常见原因：令牌为空/错误、配置文件缺失、端口被占用、glibc 过低"
+        return 1
+    fi
+    return 0
 }
 
 # server_start [实例号] [master|caves|both]
 server_start() {
     local id="${1:-$DST_DEFAULT_ID}" mode="${2:-both}"
     local cdir; cdir=$(cluster_dir "$id")
-    [ -d "$cdir" ] || die "存档目录不存在：$cdir（先执行 dstctl cluster init）"
+    [ -d "$cdir" ] || die "存档目录不存在：$cdir（先执行 dstctl cluster init $id）"
+    [ -f "$cdir/cluster.ini" ] || die "缺少 cluster.ini，请先执行：dstctl cluster init $id"
+
+    local tok; tok=$(tr -d '[:space:]' < "$cdir/cluster_token.txt" 2>/dev/null)
+    if [ -z "$tok" ]; then
+        warn "cluster_token.txt 为空，服务端会因令牌校验失败而退出"
+        warn "请先执行：dstctl token $id"
+        confirm "仍要继续启动？" n || return 1
+    fi
 
     local shard_enabled
     shard_enabled=$(ini_get "$cdir/cluster.ini" SHARD shard_enabled)
     [ "$shard_enabled" = "true" ] || mode="master"
 
+    local failed=0
     case "$mode" in
-        master) server_start_shard "$id" Master ;;
-        caves)  server_start_shard "$id" Caves ;;
+        master) server_start_shard "$id" Master || failed=1 ;;
+        caves)  server_start_shard "$id" Caves  || failed=1 ;;
         both)
-            server_start_shard "$id" Master
-            sleep 3
-            server_start_shard "$id" Caves
+            server_start_shard "$id" Master || failed=1
+            sleep 2
+            server_start_shard "$id" Caves || failed=1
             ;;
         *) die "未知模式：$mode（可选 master|caves|both）" ;;
     esac
 
-    sleep 2
+    sleep 1
     server_status "$id"
     echo
     log "查看实时日志： dstctl log $id"
+    return "$failed"
 }
 
 # 优雅关闭
@@ -140,7 +171,6 @@ server_status() {
         local port
         if [ "$shard" = "Master" ]; then
             port=$(ini_get "$cdir/Master/server.ini" NETWORK server_port); port="${port:-$DEF_MASTER_PORT}"
-            [ -d "$cdir/Caves" ] || continue
         else
             port=$(ini_get "$cdir/Caves/server.ini" NETWORK server_port); port="${port:-$DEF_CAVES_PORT}"
         fi

@@ -13,6 +13,26 @@ steam_installed() {
     [ -x "$STEAMCMD_DIR/steamcmd.sh" ]
 }
 
+# 把服务端自带的 steamclient.so 链接到 ~/.steam/sdk64（部分系统需要）
+steam_sdk_setup() {
+    local src="$DST_SERVER_DIR/linux64/steamclient.so"
+    [ -f "$src" ] || src="$DST_SERVER_DIR/steamclient.so"
+    [ -f "$src" ] || return 0
+
+    local sdk="$HOME/.steam/sdk64"
+    ensure_dir "$sdk"
+    if [ ! -e "$sdk/steamclient.so" ]; then
+        ln -sf "$src" "$sdk/steamclient.so" && log "已链接 steamclient.so → $sdk"
+    fi
+    # 32 位版本（如需）
+    local src32="$DST_SERVER_DIR/linux32/steamclient.so"
+    if [ -f "$src32" ]; then
+        ensure_dir "$HOME/.steam/sdk32"
+        [ -e "$HOME/.steam/sdk32/steamclient.so" ] || \
+            ln -sf "$src32" "$HOME/.steam/sdk32/steamclient.so"
+    fi
+}
+
 server_installed() {
     [ -d "$DST_SERVER_DIR" ]
 }
@@ -63,6 +83,7 @@ steam_update_server() {
         grep --line-buffered -E 'Update|install|Success|Error|error|Downloading|Verifying' || true
 
     if server_installed; then
+        steam_sdk_setup
         ok "服务端已就绪：$DST_SERVER_DIR"
         return 0
     fi
