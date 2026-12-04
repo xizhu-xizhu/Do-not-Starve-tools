@@ -6,6 +6,32 @@
 [ -n "${_DST_CLUSTER_LOADED:-}" ] && return 0
 _DST_CLUSTER_LOADED=1
 
+# 列出所有已初始化的实例号（存在 Cluster_1/cluster.ini）
+instance_ids() {
+    local d id
+    for d in "$KLEI_DIR"/DST_*; do
+        [ -d "$d/Cluster_1" ] || continue
+        [ -f "$d/Cluster_1/cluster.ini" ] || continue
+        id="${d##*/DST_}"
+        [[ "$id" =~ ^[0-9]+$ ]] && echo "$id"
+    done | sort -n
+}
+
+# 在其它存档里找一个非空令牌，输出 "档位 路径"
+cluster_token_source() {
+    local exclude="$1" d id
+    for d in "$KLEI_DIR"/DST_*; do
+        [ -d "$d/Cluster_1" ] || continue
+        id="${d##*/DST_}"
+        [ "$id" = "$exclude" ] && continue
+        if [ -s "$d/Cluster_1/cluster_token.txt" ]; then
+            printf '%s %s\n' "$id" "$d/Cluster_1/cluster_token.txt"
+            return 0
+        fi
+    done
+    return 1
+}
+
 # 生成 cluster.ini
 cluster_gen_ini() {
     local id="$1" name="$2" pw="$3" maxp="$4" mode="$5"
@@ -69,18 +95,13 @@ authentication_port = $aport
 EOF
 }
 
-# 写入世界预设（来自 templates/leveldata/*.lua）
+# 注意：不生成 leveldataoverride.lua。
+# DST 会校验该文件的结构，空表（return {}）会直接报
+# "Level data override is invalid!" 并让分片启动失败。
+# 不提供该文件时，游戏自动使用默认世界；需要自定义时由用户
+# 把自己存档里的同名文件复制进来。
 cluster_gen_world() {
-    local id="$1"
-    local cdir; cdir=$(cluster_dir "$id")
-    local tpl="$DST_TEMPLATES_DIR/leveldata"
-
-    if [ -f "$tpl/forest.lua" ]; then
-        cp -f "$tpl/forest.lua" "$cdir/Master/leveldataoverride.lua"
-    fi
-    if [ -f "$tpl/caves.lua" ]; then
-        cp -f "$tpl/caves.lua" "$cdir/Caves/leveldataoverride.lua"
-    fi
+    :
 }
 
 # 初始化一个实例（含地面 + 洞穴）
@@ -113,9 +134,22 @@ cluster_init() {
     cluster_gen_shard_ini "$id" Caves  "$DEF_CAVES_PORT"  "$DEF_CAVES_STEAM_PORT"  "$((DEF_AUTH_PORT+1))"
     cluster_gen_world "$id"
 
-    # 令牌占位
+    # 令牌：默认沿用其它存档的（同一个科雷令牌可以开多个存档）
     if [ ! -f "$cdir/cluster_token.txt" ]; then
         : > "$cdir/cluster_token.txt"
+    fi
+    if [ ! -s "$cdir/cluster_token.txt" ]; then
+        local src_info src_id src_path
+        if src_info=$(cluster_token_source "$id"); then
+            src_id="${src_info%% *}"
+            src_path="${src_info#* }"
+            cp "$src_path" "$cdir/cluster_token.txt"
+            chmod 600 "$cdir/cluster_token.txt"
+            ok "已沿用存档 DST_${src_id} 的令牌作为默认值"
+            if [ -t 0 ] && confirm "要改成别的令牌吗？" n; then
+                cluster_set_token "$id"
+            fi
+        fi
     fi
 
     # 模组清单占位
@@ -127,10 +161,15 @@ cluster_init() {
     : >> "$cdir/blocklist.txt"
 
     ok "实例配置已生成：$cdir"
-    echo
-    warn "还差一步：填写科雷令牌（cluster_token.txt）"
-    echo "  获取地址：https://accounts.klei.com/account/game/servers"
-    echo "  命令：    dstctl token $id"
+
+    if [ ! -s "$cdir/cluster_token.txt" ]; then
+        echo
+        warn "还没有令牌，启动前需要填一个"
+        echo "  获取地址：https://accounts.klei.com/account/game/servers"
+        echo "  命令：    dstctl token $id"
+    fi
+
+    cluster_import_hint "$id"
 }
 
 # 设置令牌
@@ -253,13 +292,109 @@ cluster_create_wizard() {
     fi
 
     cluster_init "$n" || return 1
-    cluster_import_hint "$n"
     echo
     if confirm "现在就切换到存档 $n 吗？" y; then
         PICKED_ID="$n"
         return 0
     fi
     return 1
+}
+
+# 多开时自动错开端口：与本机其它存档或已监听端口冲突就顺延
+# 返回 0 表示做了修改
+cluster_auto_ports() {
+    local id="$1"
+    local cdir; cdir=$(cluster_dir "$id")
+    [ -f "$cdir/Master/server.ini" ] || return 1
+
+    local mport cport
+    mport=$(ini_get "$cdir/Master/server.ini" NETWORK server_port); mport="${mport:-10999}"
+    cport=$(ini_get "$cdir/Caves/server.ini"  NETWORK server_port); cport="${cport:-11000}"
+
+    # 其它存档占用的游戏端口
+    local used=" " d oid p
+    for d in "$KLEI_DIR"/DST_*; do
+        [ -d "$d/Cluster_1" ] || continue
+        oid="${d##*/DST_}"
+        [ "$oid" = "$id" ] && continue
+        for p in $(ini_get "$d/Cluster_1/Master/server.ini" NETWORK server_port) \
+                 $(ini_get "$d/Cluster_1/Caves/server.ini"  NETWORK server_port); do
+            [ -n "$p" ] && used="$used$p "
+        done
+    done
+
+    local conflict=0
+    _in_wordlist "$mport" "$used" && conflict=1
+    _in_wordlist "$cport" "$used" && conflict=1
+    [ "$mport" = "$cport" ] && conflict=1
+    port_in_use "$mport" && conflict=1
+    port_in_use "$cport" && conflict=1
+    [ "$conflict" = "0" ] && return 1
+
+    # 在 10800-12000 里找一对相邻空闲端口
+    local base
+    for ((base = 10800; base < 12000; base += 2)); do
+        _in_wordlist "$base"        "$used" && continue
+        _in_wordlist "$((base+1))"  "$used" && continue
+        port_in_use "$base"         && continue
+        port_in_use "$((base+1))"   && continue
+        break
+    done
+    if [ "$base" -ge 12000 ]; then
+        warn "10800-12000 段没有空闲端口对了，请手动改 $cdir/*/server.ini"
+        return 1
+    fi
+
+    # 本实例序号，用来错开 Steam 的辅助端口
+    local idx=0 n
+    for n in $(instance_ids); do
+        [ "$n" = "$id" ] && break
+        idx=$((idx + 1))
+    done
+
+    ini_set "$cdir/Master/server.ini" NETWORK server_port "$base"
+    ini_set "$cdir/Caves/server.ini"  NETWORK server_port "$((base + 1))"
+    ini_set "$cdir/Master/server.ini" STEAM master_server_port  "$((27018 + idx * 2))"
+    ini_set "$cdir/Caves/server.ini"  STEAM master_server_port  "$((27019 + idx * 2))"
+    ini_set "$cdir/Master/server.ini" STEAM authentication_port "$((8768 + idx * 2))"
+    ini_set "$cdir/Caves/server.ini"  STEAM authentication_port "$((8769 + idx * 2))"
+
+    warn "检测到端口冲突，已自动错开：地面 $base / 洞穴 $((base + 1))"
+    warn "请在云安全组放通 UDP $base-$((base + 1))（或直接放通 10800-12000）"
+    return 0
+}
+
+# 删除存档（可选先备份）
+cluster_delete() {
+    local id="$1"
+    [[ "$id" =~ ^[0-9]+$ ]] || { warn "档位号必须是数字"; return 1; }
+
+    local cdir; cdir=$(cluster_dir "$id")
+    [ -d "$cdir" ] || { warn "存档 DST_${id} 不存在"; return 1; }
+
+    title "删除存档 DST_${id}"
+    cluster_show "$id"
+    echo
+    warn "将删除整个目录：${KLEI_DIR}/DST_${id}"
+    warn "里面的存档、配置、日志会一并删除，且不可恢复"
+    echo
+    if ! confirm "确认删除？" n; then
+        log "已取消"
+        return 1
+    fi
+
+    if confirm "删除前先备份一份到 $DST_BACKUP_DIR ？" y; then
+        backup_create "$id"
+    fi
+
+    if server_running "$id" Master || server_running "$id" Caves; then
+        log "先关闭正在运行的分片…"
+        server_stop "$id" 1
+    fi
+
+    rm -rf "${KLEI_DIR:?}/DST_${id}" || { err "删除失败"; return 1; }
+    ok "存档 DST_${id} 已删除"
+    return 0
 }
 
 # 修改房间基本设置（非交互式也安全）

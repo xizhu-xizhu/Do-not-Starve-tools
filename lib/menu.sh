@@ -9,17 +9,7 @@
 _DST_MENU_LOADED=1
 
 # ---------- 存档（实例）列表 ----------
-
-# 列出所有已初始化的实例号（存在 Cluster_1/cluster.ini）
-instance_ids() {
-    local d id
-    for d in "$KLEI_DIR"/DST_*; do
-        [ -d "$d/Cluster_1" ] || continue
-        [ -f "$d/Cluster_1/cluster.ini" ] || continue
-        id="${d##*/DST_}"
-        [[ "$id" =~ ^[0-9]+$ ]] && echo "$id"
-    done | sort -n
-}
+# 注：instance_ids 定义在 lib/cluster.sh
 
 instance_name() {
     local id="${1:-$DST_DEFAULT_ID}"
@@ -117,10 +107,10 @@ menu_header() {
     printf '%s%s%s\n' "$C_BLUE" "$(printf '=%.0s' {1..78})" "$C_OFF"
     printf '  %s[1] 启动%s   %s[2] 更新游戏%s   %s[3] 查看状态%s   %s[4] 关闭%s\n' \
         "$C_GREEN" "$C_OFF" "$C_YELLOW" "$C_OFF" "$C_BLUE" "$C_OFF" "$C_RED" "$C_OFF"
-    printf '  %s[5] 配置%s   %s[6] 备份%s       %s[7] 恢复%s\n' \
-        "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF"
-    printf '  %s[8] 日志%s   %s[9] 环境检测%s   %s[S] 切换存档%s   %s[C] 创建存档%s   %s[q] 退出%s\n' \
-        "$C_GRAY" "$C_OFF" "$C_GRAY" "$C_OFF" "$C_GREEN" "$C_OFF" "$C_GREEN" "$C_OFF" "$C_GRAY" "$C_OFF"
+    printf '  %s[5] 配置%s   %s[6] 备份%s   %s[7] 恢复%s   %s[8] 日志%s   %s[9] 环境检测%s\n' \
+        "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF" "$C_GRAY" "$C_OFF" "$C_GRAY" "$C_OFF"
+    printf '  %s[S] 切换存档%s   %s[C] 创建存档%s   %s[D] 删除存档%s   %s[q] 退出%s\n' \
+        "$C_GREEN" "$C_OFF" "$C_GREEN" "$C_OFF" "$C_RED" "$C_OFF" "$C_GRAY" "$C_OFF"
     printf '%s%s%s\n\n' "$C_BLUE" "$(printf '=%.0s' {1..78})" "$C_OFF"
 }
 
@@ -225,9 +215,26 @@ menu_loop() {
                 [ -n "${PICKED_ID:-}" ] && id="$PICKED_ID"
                 menu_pause
                 ;;
+            d|D)
+                if FORCE_PICK=1 instance_pick; then
+                    local _target="$PICKED_ID"
+                    if cluster_delete "$_target"; then
+                        # 删掉的正好是当前存档，就重新选一个
+                        if [ ! -d "$(cluster_dir "$id")" ]; then
+                            warn "当前存档已被删除，请重新选择"
+                            if FORCE_PICK=1 instance_pick; then
+                                id="$PICKED_ID"
+                            else
+                                break
+                            fi
+                        fi
+                    fi
+                fi
+                menu_pause
+                ;;
             q|Q|exit) break ;;
             *)
-                warn "无效输入：$choice（有效：1-9 / S / C / q）"
+                warn "无效输入：$choice（有效：1-9 / S / C / D / q）"
                 sleep 1
                 menu_pause
                 ;;

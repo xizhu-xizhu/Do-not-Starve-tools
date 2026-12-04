@@ -54,6 +54,7 @@ dstctl ${DSTCTL_VERSION} —— 饥荒联机版（DST）云服务器管理工具
   cluster init [实例]                初始化实例（生成 cluster.ini/server.ini）
   cluster show [实例]                查看配置
   cluster set  [实例] key=value ...  修改配置（name/password/max/mode/pvp）
+  cluster rm   [实例]                删除存档（会二次确认，可选先备份）
   token [实例]                       设置科雷令牌（也可管道传入）
 
 模组
@@ -150,15 +151,14 @@ case "$cmd" in
         sub="${1:-show}"; shift || true
         case "$sub" in
             init)
-                _id="${1:-$DST_DEFAULT_ID}"
-                if cluster_init "$_id"; then
-                    cluster_import_hint "$_id"
-                fi ;;
+                cluster_init "${1:-$DST_DEFAULT_ID}" ;;
             show)
                 cluster_show "${1:-$DST_DEFAULT_ID}" ;;
             set)
                 _id="${1:-$DST_DEFAULT_ID}"; shift || true
                 cluster_set "$_id" "$@" ;;
+            rm|remove|del|delete)
+                cluster_delete "${1:-$DST_DEFAULT_ID}" ;;
             *)
                 die "用法：dstctl cluster [init|show|set] [实例]" ;;
         esac

@@ -99,6 +99,9 @@ server_start() {
     [ -d "$cdir" ] || die "存档目录不存在：$cdir（先执行 dstctl cluster init $id）"
     [ -f "$cdir/cluster.ini" ] || die "缺少 cluster.ini，请先执行：dstctl cluster init $id"
 
+    # 多开时自动错开端口（冲突才改，改完会提示）
+    cluster_auto_ports "$id" || true
+
     local tok; tok=$(tr -d '[:space:]' < "$cdir/cluster_token.txt" 2>/dev/null)
     if [ -z "$tok" ]; then
         warn "cluster_token.txt 为空，服务端会因令牌校验失败而退出"

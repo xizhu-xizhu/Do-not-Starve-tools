@@ -166,6 +166,14 @@ public_ip() {
     echo "$ip"
 }
 
+# 判断 $1 是否在 $2 这个「空格分隔的词表」里
+_in_wordlist() {
+    case " $2 " in
+        *" $1 "*) return 0 ;;
+        *)        return 1 ;;
+    esac
+}
+
 # 人类可读大小
 human_size() {
     local b="$1"
