@@ -72,22 +72,31 @@ backup_file() {
 }
 
 # ---------- screen 会话 ----------
-screen_exists() { screen -ls 2>/dev/null | grep -qE "\.${1}[[:space:]]"; }
+# 注意：screen -ls 即使有会话也返回退出码 1。
+# dstctl 开了 set -o pipefail，若直接 `screen -ls | grep` 会把整条管道判为失败，
+# 所以这里先把输出取出来、吞掉退出码，只让 grep 决定结果。
+screen_exists() {
+    local name="$1" out
+    out=$(screen -ls 2>/dev/null) || true
+    printf '%s\n' "$out" | grep -qE "\.${name}[[:space:]]"
+}
 
 # 向会话发送一行命令（回车）
 screen_send_line() {
     local sess="$1"; shift
-    screen -S "$sess" -p 0 -X stuff "$(printf '%s\r' "$*")" 2>/dev/null
+    screen -S "$sess" -p 0 -X stuff "$(printf '%s\r' "$*")" 2>/dev/null || true
 }
 
 # ---------- 端口 ----------
+# 同样要避免 pipefail 干扰：先取输出，再交给 awk/grep
 port_in_use() {
-    local p="$1"
+    local p="$1" out
     if has_cmd ss; then
-        ss -tuln 2>/dev/null | awk '{print $5}' | grep -qE "[:.]${p}$"
+        out=$(ss -tuln 2>/dev/null) || true
     else
-        netstat -tuln 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${p}$"
+        out=$(netstat -tuln 2>/dev/null) || true
     fi
+    printf '%s\n' "$out" | awk '{print $5}' | grep -qE "[:.]${p}$"
 }
 
 # ---------- 简易 ini 读写 ----------

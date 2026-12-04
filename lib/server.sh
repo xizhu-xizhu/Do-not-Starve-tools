@@ -62,8 +62,8 @@ server_start_shard() {
     (
         cd "$DST_SERVER_DIR/bin64" 2>/dev/null || cd "$DST_SERVER_DIR/bin" || exit 1
         [ -n "$envp" ] && export "${envp?}"
-        screen -dmS "$sess" "$(basename "$bin")" \
-            -conf_dir "DST_${id}" -shard "$shard"
+        # 必须用绝对路径：screen 执行命令走 $PATH，不会搜索当前目录
+        screen -dmS "$sess" "$bin" -conf_dir "DST_${id}" -shard "$shard"
     ) || die "启动 $shard 失败"
 
     # 秒退检测：给 3 秒，若会话已消失则大概率配置/令牌有问题
