@@ -259,13 +259,15 @@ cluster_import_hint() {
        dstctl token $id
      （如果本地存档里已经带了 cluster_token.txt，可跳过）
 
-  2) 模组配置（有模组才需要）：
-     你本地是 Cluster_1/Master/modoverrides.lua 和 Caves/modoverrides.lua，
-     但专用服务器只读【集群根目录】的那一份，
-     所以要把它放到：
-       $cdir/modoverrides.lua
-     不要放回 Master/ 里，否则服务端读不到，会显示 No mods registered。
-     （启动时 dstctl 会自动帮你从 Master/ 上移一次）
+  2) 模组（有模组才需要）：
+     地面和洞穴是两个独立世界，各自的配置按原样放回各自目录：
+       $cdir/Master/modoverrides.lua
+       $cdir/Caves/modoverrides.lua
+     两个分片的模组可以不同，不需要合并。
+
+     但服务端不会自动下载这些模组，传完后执行一次：
+       dstctl mod sync $id
+     它会把 modoverrides 里声明的模组补进下载清单（ServerModSetup）。
 
   3) 如果这不是第一个存档，先改端口避免冲突：
        $cdir/Master/server.ini    server_port = 11001
@@ -308,41 +310,6 @@ cluster_create_wizard() {
         return 0
     fi
     return 1
-}
-
-# 判断一个 lua 文件是否只是空表 return {}
-_lua_is_empty_table() {
-    local f="$1"
-    [ -f "$f" ] || return 1
-    local s
-    s=$(tr -d '[:space:]' < "$f" 2>/dev/null)
-    [ -z "$s" ] && return 0
-    [ "$s" = "return{}" ] && return 0
-    return 1
-}
-
-# 本地存档导入后，模组配置常被放在 Master/ 里，但专用服务器只读集群根目录。
-# 这里自动上移，避免「复制了存档但模组不生效」。
-cluster_sync_modoverrides() {
-    local id="$1" cdir
-    cdir=$(cluster_dir "$id")
-    [ -d "$cdir" ] || return 0
-
-    local root="$cdir/modoverrides.lua"
-    local src="$cdir/Master/modoverrides.lua"
-
-    # 根目录已有且不是空表 → 不动
-    if [ -f "$root" ] && ! _lua_is_empty_table "$root"; then
-        return 0
-    fi
-    [ -f "$src" ] || return 0
-    # Master/ 里那份也是空的就没意义
-    _lua_is_empty_table "$src" && return 0
-
-    mv -f "$src" "$root"
-    warn "模组配置原本在 Master/ 里（客户端布局），服务端只读集群根目录"
-    warn "已自动移动到：$root"
-    return 0
 }
 
 # 多开时自动错开端口：与本机其它存档或已监听端口冲突就顺延

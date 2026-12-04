@@ -29,6 +29,20 @@ done
 
 dst_load_conf
 
+# 全局选项：dstctl -c <存档编号> <命令> ...
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -c|--cluster)
+            [ -n "${2:-}" ] || die "$1 需要一个存档编号"
+            DST_DEFAULT_ID="$2"
+            shift 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
 usage() {
     cat <<EOF
 dstctl ${DSTCTL_VERSION} —— 饥荒联机版（DST）云服务器管理工具
@@ -58,9 +72,10 @@ dstctl ${DSTCTL_VERSION} —— 饥荒联机版（DST）云服务器管理工具
   token [实例]                       设置科雷令牌（也可管道传入）
 
 模组
-  mod list                           列出模组
-  mod add <ID> [ID...]               添加模组
+  mod list                           列出模组（分地面/洞穴显示启用状态）
+  mod add <ID> [ID...]               添加模组（下载清单 + 两个分片）
   mod remove <ID> [ID...]            删除模组
+  mod sync                           把 modoverrides 里声明的模组补进下载清单
   mod update                         更新模组
 
 备份
@@ -169,8 +184,9 @@ case "$cmd" in
             list)   mods_list ;;
             add)    mods_add "$@" ;;
             remove|rm|del) mods_remove "$@" ;;
+            sync)   mods_sync "${1:-$DST_DEFAULT_ID}" ;;
             update) mods_update "${1:-$DST_DEFAULT_ID}" ;;
-            *) die "用法：dstctl mod [list|add|remove|update]" ;;
+            *) die "用法：dstctl mod [list|add|remove|sync|update]" ;;
         esac
         ;;
     backup)
