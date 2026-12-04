@@ -184,6 +184,84 @@ cluster_show() {
     printf '  存档大小    : %s\n' "$(du -sh "$cdir" 2>/dev/null | awk '{print $1}')"
 }
 
+# 新建存档后，引导用户把本地存档搬上来
+cluster_import_hint() {
+    local id="$1" cdir
+    cdir=$(cluster_dir "$id")
+
+    title "存档 DST_${id} 已创建"
+
+    cat <<EOF
+  服务器上的目标目录（已经建好，现在是空的骨架）：
+
+    $cdir/
+      ├── Master/        ← 把本地 Master 文件夹整个复制进来
+      ├── Caves/         ← 把本地 Caves 文件夹整个复制进来
+      └── cluster.ini    ← 把本地 cluster.ini 复制进来
+
+  ── 本地存档在哪 ──────────────────────────────────────────────
+  找名字叫 Cluster_1 的那个文件夹：
+
+    Windows : 文档\\Klei\\DoNotStarveTogether\\Cluster_1
+              或  Steam\\userdata\\<你的数字ID>\\322330\\Cluster_1
+    macOS   : ~/Documents/Klei/DoNotStarveTogether/Cluster_1
+
+  ── 怎么传上来 ────────────────────────────────────────────────
+  用 WinSCP / FileZilla 连服务器，把 Master、Caves 两个文件夹和
+  cluster.ini 一起拖到：
+
+    $cdir/
+
+  遇到同名文件选择「覆盖」。
+
+  ── 传完之后 ──────────────────────────────────────────────────
+  1) 填令牌：菜单 [5] 配置，或命令
+       dstctl token $id
+     （如果本地存档里已经带了 cluster_token.txt，可跳过）
+
+  2) 如果这不是第一个存档，先改端口避免冲突：
+       $cdir/Master/server.ini    server_port = 11001
+       $cdir/Caves/server.ini     server_port = 11002
+     每多开一个存档，端口顺延 +2，安全组也要对应放通。
+
+  3) 启动：菜单 [1] 启动，或
+       dstctl start $id
+
+  注意：cluster.ini 会覆盖你刚填的房间名/密码/人数，传完记得核对。
+EOF
+}
+
+# 交互式新建存档（菜单 [C] 使用）
+cluster_create_wizard() {
+    local ids max=0 id new n
+    ids=$(instance_ids)
+    for id in $ids; do [ "$id" -gt "$max" ] && max=$id; done
+    new=$((max + 1))
+
+    echo
+    printf '  已有存档：%s\n' "${ids:-（无）}"
+    read -r -p "新存档档位号 [$new]: " n
+    n="${n:-$new}"
+
+    if ! [[ "$n" =~ ^[0-9]+$ ]]; then
+        warn "档位号必须是数字"
+        return 1
+    fi
+    if echo "$ids" | grep -qx "$n"; then
+        warn "档位 $n 已存在"
+        confirm "要覆盖重建它的配置文件吗？" n || return 1
+    fi
+
+    cluster_init "$n" || return 1
+    cluster_import_hint "$n"
+    echo
+    if confirm "现在就切换到存档 $n 吗？" y; then
+        PICKED_ID="$n"
+        return 0
+    fi
+    return 1
+}
+
 # 修改房间基本设置（非交互式也安全）
 cluster_set() {
     local id="${1:-$DST_DEFAULT_ID}"; shift || true

@@ -150,7 +150,10 @@ case "$cmd" in
         sub="${1:-show}"; shift || true
         case "$sub" in
             init)
-                cluster_init "${1:-$DST_DEFAULT_ID}" ;;
+                _id="${1:-$DST_DEFAULT_ID}"
+                if cluster_init "$_id"; then
+                    cluster_import_hint "$_id"
+                fi ;;
             show)
                 cluster_show "${1:-$DST_DEFAULT_ID}" ;;
             set)

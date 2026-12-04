@@ -119,8 +119,8 @@ menu_header() {
         "$C_GREEN" "$C_OFF" "$C_YELLOW" "$C_OFF" "$C_BLUE" "$C_OFF" "$C_RED" "$C_OFF"
     printf '  %s[5] 配置%s   %s[6] 备份%s       %s[7] 恢复%s\n' \
         "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF"
-    printf '  %s[8] 日志%s   %s[9] 环境检测%s   %s[S] 切换存档%s   %s[q] 退出%s\n' \
-        "$C_GRAY" "$C_OFF" "$C_GRAY" "$C_OFF" "$C_GREEN" "$C_OFF" "$C_GRAY" "$C_OFF"
+    printf '  %s[8] 日志%s   %s[9] 环境检测%s   %s[S] 切换存档%s   %s[C] 创建存档%s   %s[q] 退出%s\n' \
+        "$C_GRAY" "$C_OFF" "$C_GRAY" "$C_OFF" "$C_GREEN" "$C_OFF" "$C_GREEN" "$C_OFF" "$C_GRAY" "$C_OFF"
     printf '%s%s%s\n\n' "$C_BLUE" "$(printf '=%.0s' {1..78})" "$C_OFF"
 }
 
@@ -219,9 +219,15 @@ menu_loop() {
                 ;;
             9)  env_report;                                     menu_pause ;;
             s|S) FORCE_PICK=1 instance_pick && id="$PICKED_ID" ;;
+            c|C)
+                PICKED_ID=""
+                cluster_create_wizard
+                [ -n "${PICKED_ID:-}" ] && id="$PICKED_ID"
+                menu_pause
+                ;;
             q|Q|exit) break ;;
             *)
-                warn "无效输入：$choice（有效：1-9 / S / q）"
+                warn "无效输入：$choice（有效：1-9 / S / C / q）"
                 sleep 1
                 menu_pause
                 ;;
