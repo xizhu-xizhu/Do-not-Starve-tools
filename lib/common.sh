@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  common.sh —— 公共基础库（日志、颜色、交互、路径、screen/端口工具）
+#  被 dstctl 与其它 lib/*.sh source
+# =============================================================================
+
+# 防止重复 source
+[ -n "${_DST_COMMON_LOADED:-}" ] && return 0
+_DST_COMMON_LOADED=1
+
+# ---------- 颜色（非 tty 自动关闭） ----------
+if [ -t 1 ]; then
+    C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'
+    C_BLUE=$'\033[36m'; C_GRAY=$'\033[90m'; C_BOLD=$'\033[1m'; C_OFF=$'\033[0m'
+else
+    C_RED=''; C_GREEN=''; C_YELLOW=''; C_BLUE=''; C_GRAY=''; C_BOLD=''; C_OFF=''
+fi
+
+# ---------- 日志 ----------
+log()   { printf '%s[信息]%s %s\n' "$C_BLUE"  "$C_OFF" "$*"; }
+ok()    { printf '%s[成功]%s %s\n' "$C_GREEN" "$C_OFF" "$*"; }
+warn()  { printf '%s[警告]%s %s\n' "$C_YELLOW" "$C_OFF" "$*" >&2; }
+err()   { printf '%s[错误]%s %s\n' "$C_RED"   "$C_OFF" "$*" >&2; }
+die()   { err "$*"; exit 1; }
+title() {
+    printf '\n%s%s%s\n' "$C_BOLD" "$(printf '=%.0s' {1..78})" "$C_OFF"
+    printf '%s  %s%s\n' "$C_BOLD" "$*" "$C_OFF"
+    printf '%s%s%s\n\n' "$C_BOLD" "$(printf '=%.0s' {1..78})" "$C_OFF"
+}
+
+# ---------- 交互 ----------
+# confirm "提示" [默认y/N]
+confirm() {
+    local prompt="$1" def="${2:-n}" ans
+    if [ "${ASSUME_YES:-0}" = "1" ]; then return 0; fi
+    if [ ! -t 0 ]; then
+        [ "$def" = "y" ] && return 0 || return 1
+    fi
+    case "$def" in
+        y|Y) prompt="$prompt [Y/n] " ;;
+        *)   prompt="$prompt [y/N] " ;;
+    esac
+    read -r -p "$prompt" ans
+    ans="${ans:-$def}"
+    [[ "$ans" =~ ^[Yy]$ ]]
+}
+
+need_root() {
+    [ "$(id -u)" = "0" ] || die "该操作需要 root 权限，请先执行：sudo -i"
+}
+
+# ---------- 命令检查 ----------
+has_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+require_cmd() {
+    local missing=()
+    for c in "$@"; do has_cmd "$c" || missing+=("$c"); done
+    if [ ${#missing[@]} -gt 0 ]; then
+        die "缺少命令：${missing[*]}，请先安装"
+    fi
+}
+
+# ---------- 目录/文件 ----------
+ensure_dir() { [ -d "$1" ] || mkdir -p "$1"; }
+
+# 备份单个文件（带时间戳），不存在则忽略
+backup_file() {
+    local f="$1"
+    [ -f "$f" ] || return 0
+    local dst="${f}.bak.$(date +%Y%m%d_%H%M%S)"
+    cp -p "$f" "$dst" && log "已备份：$dst"
+}
+
+# ---------- screen 会话 ----------
+screen_exists() { screen -ls 2>/dev/null | grep -qE "\.${1}[[:space:]]"; }
+
+# 向会话发送一行命令（回车）
+screen_send_line() {
+    local sess="$1"; shift
+    screen -S "$sess" -p 0 -X stuff "$(printf '%s\r' "$*")" 2>/dev/null
+}
+
+# ---------- 端口 ----------
+port_in_use() {
+    local p="$1"
+    if has_cmd ss; then
+        ss -tuln 2>/dev/null | awk '{print $5}' | grep -qE "[:.]${p}$"
+    else
+        netstat -tuln 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${p}$"
+    fi
+}
+
+# ---------- 简易 ini 读写 ----------
+# ini_get 文件 节 键
+ini_get() {
+    local file="$1" sec="$2" key="$3"
+    awk -F'=' -v sec="[$sec]" -v key="$key" '
+        /^\[/ { cur=$0; gsub(/[ \t\r]/,"",cur); next }
+        cur==sec && $1 ~ "^[ \t]*"key"[ \t]*$" {
+            sub(/^[^=]*=[ \t]*/,""); gsub(/\r$/,""); print; exit
+        }' "$file" 2>/dev/null
+}
+
+# ini_set 文件 节 键 值
+ini_set() {
+    local file="$1" sec="$2" key="$3" val="$4"
+    [ -f "$file" ] || { printf '[%s]\n%s = %s\n' "$sec" "$key" "$val" > "$file"; return; }
+    local tmp; tmp=$(mktemp)
+    awk -v sec="[$sec]" -v key="$key" -v val="$val" '
+        BEGIN { done=0; insec=0 }
+        /^\[/ {
+            if (insec && !done) { print key" = "val; done=1 }
+            cur=$0; gsub(/[ \t\r]/,"",cur); insec=(cur==sec)
+            print; next
+        }
+        insec && $1 ~ "^[ \t]*"key"[ \t]*$" && !done {
+            print key" = "val; done=1; next
+        }
+        { print }
+        END {
+            if (!done) {
+                if (!insec) print sec
+                print key" = "val
+            }
+        }' "$file" > "$tmp" && mv "$tmp" "$file"
+}
+
+# ---------- 杂项 ----------
+# 取本机公网 IP（失败则回落内网）
+public_ip() {
+    local ip
+    for u in https://api.ipify.org https://ifconfig.me/ip https://ipinfo.io/ip; do
+        ip=$(curl -fsS --max-time 5 "$u" 2>/dev/null | tr -d '[:space:]')
+        [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && { echo "$ip"; return; }
+    done
+    ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
+    echo "${ip:-unknown}"
+}
+
+# 人类可读大小
+human_size() {
+    local b="$1"
+    if   [ "$b" -ge 1073741824 ]; then awk -v b="$b" 'BEGIN{printf "%.2f GB", b/1073741824}'
+    elif [ "$b" -ge 1048576 ];    then awk -v b="$b" 'BEGIN{printf "%.2f MB", b/1048576}'
+    elif [ "$b" -ge 1024 ];       then awk -v b="$b" 'BEGIN{printf "%.2f KB", b/1024}'
+    else echo "$b B"; fi
+}

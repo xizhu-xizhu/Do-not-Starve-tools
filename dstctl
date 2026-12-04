@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  dstctl —— 饥荒联机版云服务器管理工具（主入口）
+#  纯 Bash 实现，无编译、无加密，所有逻辑可读可改
+# =============================================================================
+set -o pipefail
+
+DSTCTL_VERSION="1.0.0"
+
+# 解析脚本真实目录（支持软链接）
+_resolve_dir() {
+    local src="${BASH_SOURCE[0]}" dir
+    while [ -h "$src" ]; do
+        dir=$(cd -P "$(dirname "$src")" && pwd)
+        src=$(readlink "$src")
+        [[ "$src" != /* ]] && src="$dir/$src"
+    done
+    cd -P "$(dirname "$src")" && pwd
+}
+SCRIPT_DIR="$(_resolve_dir)"
+LIB_DIR="$SCRIPT_DIR/lib"
+DST_TEMPLATES_DIR="$SCRIPT_DIR/templates"
+
+# shellcheck source=/dev/null
+for f in common config env steam server cluster mods backup menu; do
+    [ -f "$LIB_DIR/$f.sh" ] || { echo "缺少库文件：$LIB_DIR/$f.sh" >&2; exit 1; }
+    . "$LIB_DIR/$f.sh"
+done
+
+dst_load_conf
+
+usage() {
+    cat <<EOF
+dstctl ${DSTCTL_VERSION} —— 饥荒联机版（DST）云服务器管理工具
+
+用法： dstctl <命令> [参数]
+
+安装与维护
+  install                 一键安装（依赖 + SteamCMD + 游戏服务端）
+  update                  更新游戏服务端到最新版
+  env                     环境检测
+  runtime install         安装外部 glibc 运行时（CentOS 7 等老系统）
+  version                 显示版本
+
+实例运行
+  start [实例] [both|master|caves]   启动（默认 both，地面+洞穴）
+  stop  [实例]                       关闭（会先发公告并保存）
+  restart [实例]                     重启
+  status [实例]                      查看状态
+  log   [实例] [Master|Caves]        跟踪日志
+  attach [实例] [Master|Caves]       接入 screen 控制台
+
+配置
+  cluster init [实例]                初始化实例（生成 cluster.ini/server.ini）
+  cluster show [实例]                查看配置
+  cluster set  [实例] key=value ...  修改配置（name/password/max/mode/pvp）
+  token [实例]                       设置科雷令牌（也可管道传入）
+
+模组
+  mod list                           列出模组
+  mod add <ID> [ID...]               添加模组
+  mod remove <ID> [ID...]            删除模组
+  mod update                         更新模组
+
+备份
+  backup create [实例]               备份
+  backup list                        列出备份
+  backup restore [实例] [文件]       恢复（默认最新）
+
+其它
+  menu [实例]                        进入交互菜单
+
+示例
+  dstctl install
+  dstctl cluster init 1
+  dstctl token 1
+  dstctl start 1
+  dstctl mod add 378160 1234567
+EOF
+}
+
+cmd="${1:-menu}"
+shift || true
+
+case "$cmd" in
+    install)
+        need_root
+        title "开始安装"
+        env_detect
+        env_install_deps
+        env_setup_swap
+        env_check_glibc || warn "glibc 版本偏低，服务端可能无法启动（见上方提示）"
+        steam_install
+        steam_update_server || exit 1
+        ensure_dir "$DST_CONF_DIR" "$DST_BACKUP_DIR" "$DST_LOG_DIR"
+        dst_save_conf
+        if [ ! -d "$(cluster_dir "$DST_DEFAULT_ID")" ]; then
+            cluster_init "$DST_DEFAULT_ID"
+        fi
+        ok "安装完成"
+        echo
+        echo "下一步："
+        echo "  1) 填写令牌： dstctl token $DST_DEFAULT_ID"
+        echo "  2) 启动服务： dstctl start $DST_DEFAULT_ID"
+        echo "  3) 放通端口： udp $DEF_MASTER_PORT / $DEF_CAVES_PORT （云厂商安全组）"
+        ;;
+    update)
+        need_root
+        steam_update_server
+        ;;
+    env)
+        env_report
+        ;;
+    runtime)
+        need_root
+        case "${1:-install}" in
+            install) env_install_runtime ;;
+            *) die "用法：dstctl runtime install" ;;
+        esac
+        ;;
+    version)
+        echo "dstctl $DSTCTL_VERSION"
+        ;;
+    start)
+        server_start "${1:-$DST_DEFAULT_ID}" "${2:-both}"
+        ;;
+    stop)
+        server_stop "${1:-$DST_DEFAULT_ID}" 1
+        ;;
+    restart)
+        server_restart "${1:-$DST_DEFAULT_ID}"
+        ;;
+    status)
+        server_status "${1:-$DST_DEFAULT_ID}"
+        ;;
+    log)
+        server_log "${1:-$DST_DEFAULT_ID}" "${2:-Master}" "${3:-60}"
+        ;;
+    attach)
+        server_attach "${1:-$DST_DEFAULT_ID}" "${2:-Master}"
+        ;;
+    token)
+        cluster_set_token "${1:-$DST_DEFAULT_ID}"
+        ;;
+    cluster)
+        sub="${1:-show}"; shift || true
+        id="${1:-$DST_DEFAULT_ID}"
+        case "$sub" in
+            init)  shift || true; cluster_init "${1:-$DST_DEFAULT_ID}" ;;
+            show)  cluster_show "$id" ;;
+            set)   shift || true; cluster_set "$id" "$@" ;;
+            *) die "用法：dstctl cluster [init|show|set] [实例]" ;;
+        esac
+        ;;
+    mod|mods)
+        sub="${1:-list}"; shift || true
+        case "$sub" in
+            list)   mods_list ;;
+            add)    mods_add "$@" ;;
+            remove|rm|del) mods_remove "$@" ;;
+            update) mods_update "${1:-$DST_DEFAULT_ID}" ;;
+            *) die "用法：dstctl mod [list|add|remove|update]" ;;
+        esac
+        ;;
+    backup)
+        sub="${1:-list}"; shift || true
+        case "$sub" in
+            create|backup) backup_create "${1:-$DST_DEFAULT_ID}" ;;
+            list|ls)       backup_list ;;
+            restore)       backup_restore "${1:-$DST_DEFAULT_ID}" "${2:-}" ;;
+            all)           backup_all ;;
+            *) die "用法：dstctl backup [create|list|restore]" ;;
+        esac
+        ;;
+    menu)
+        menu_loop "${1:-$DST_DEFAULT_ID}"
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        err "未知命令：$cmd"
+        echo
+        usage
+        exit 1
+        ;;
+esac

@@ -1,0 +1,15 @@
+# 运行时产物
+*.log
+*.tar.gz
+backups/
+logs/
+runtime/
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+
+# 系统
+.DS_Store
+Thumbs.db
