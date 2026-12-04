@@ -99,6 +99,9 @@ server_start() {
     [ -d "$cdir" ] || die "存档目录不存在：$cdir（先执行 dstctl cluster init $id）"
     [ -f "$cdir/cluster.ini" ] || die "缺少 cluster.ini，请先执行：dstctl cluster init $id"
 
+    # 本地存档导入后模组配置可能在 Master/ 里，服务端只读集群根目录
+    cluster_sync_modoverrides "$id"
+
     # 多开时自动错开端口（冲突才改，改完会提示）
     cluster_auto_ports "$id" || true
 
