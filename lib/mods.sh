@@ -105,7 +105,7 @@ mods_list() {
     local ids
     # 下载清单里的 + 各分片 modoverrides 里声明的，取并集
     ids=$(
-        { grep -oE 'ServerModSetup\("[0-9]+"\)' "$setup" 2>/dev/null | grep -oE '[0-9]+'
+        { grep -oE '^[[:space:]]*ServerModSetup\("[0-9]+"\)' "$setup" 2>/dev/null | grep -oE '[0-9]+'
           for f in $files; do
               [ -f "$f" ] && grep -oE '\["workshop-[0-9]+"\]' "$f" | grep -oE '[0-9]+'
           done
@@ -129,7 +129,8 @@ mods_list() {
         local m="—" c="—"
         [ -f "$mf" ] && grep -q "\[\"workshop-$mod\"\]" "$mf" && m="开"
         [ -f "$cf" ] && grep -q "\[\"workshop-$mod\"\]" "$cf" && c="开"
-        grep -q "ServerModSetup(\"$mod\")" "$setup" && downloaded="是" || downloaded="否"
+        # 只认行首的语句，跳过 --ServerModSetup(...) 这种注释行
+        grep -qE "^[[:space:]]*ServerModSetup\(\"$mod\"\)" "$setup" && downloaded="是" || downloaded="否"
         printf '  %-3s %-12s %-8s %-8s %s\n' "$n" "$mod" "$m" "$c" "$downloaded"
     done
     echo
@@ -152,7 +153,7 @@ mods_add() {
     local f id added=0
     for id in "$@"; do
         [[ "$id" =~ ^[0-9]+$ ]] || { warn "跳过非数字 ID：$id"; continue; }
-        if grep -q "ServerModSetup(\"$id\")" "$setup"; then
+        if grep -qE "^[[:space:]]*ServerModSetup\(\"$id\"\)" "$setup"; then
             warn "下载清单里已有：$id"
         else
             printf 'ServerModSetup("%s")\n' "$id" >> "$setup"
@@ -184,8 +185,8 @@ mods_remove() {
     backup_file "$setup"
     local id f
     for id in "$@"; do
-        if grep -q "ServerModSetup(\"$id\")" "$setup" 2>/dev/null; then
-            sed -i "\|ServerModSetup(\"$id\")|d" "$setup"
+        if grep -qE "^[[:space:]]*ServerModSetup\(\"$id\"\)" "$setup" 2>/dev/null; then
+            sed -i "\|^[[:space:]]*ServerModSetup(\"$id\")|d" "$setup"
             ok "已从下载清单移除：$id"
         fi
         for f in $files; do
@@ -220,7 +221,7 @@ mods_sync() {
     backup_file "$setup"
     local mod added=0
     for mod in $mods; do
-        if grep -q "ServerModSetup(\"$mod\")" "$setup"; then
+        if grep -qE "^[[:space:]]*ServerModSetup\(\"$mod\"\)" "$setup"; then
             continue
         fi
         printf 'ServerModSetup("%s")\n' "$mod" >> "$setup"
