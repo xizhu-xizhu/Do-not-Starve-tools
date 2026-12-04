@@ -61,6 +61,26 @@ menu_loop() {
                     [ -n "$m" ] && args+=("max=$m")
                     [ ${#args[@]} -gt 0 ] && cluster_set "$id" "${args[@]}"
                 fi
+
+                # 令牌单独处理：启动失败最常见的原因就是令牌为空/错误
+                local cdir; cdir=$(cluster_dir "$id")
+                local cur; cur=$(tr -d '[:space:]' < "$cdir/cluster_token.txt" 2>/dev/null)
+                if [ -z "$cur" ]; then
+                    printf '\n%s当前令牌：未配置%s\n' "$C_RED" "$C_OFF"
+                fi
+                read -r -p "要填写/更新科雷令牌吗？(y/N) " yt
+                if [[ "$yt" =~ ^[Yy]$ ]]; then
+                    local t
+                    read -r -p "粘贴令牌（pds-g^...）: " t
+                    t=$(printf '%s' "$t" | tr -d '[:space:]')
+                    if [ -n "$t" ]; then
+                        printf '%s' "$t" > "$cdir/cluster_token.txt"
+                        chmod 600 "$cdir/cluster_token.txt"
+                        ok "令牌已保存"
+                    else
+                        warn "内容为空，已跳过"
+                    fi
+                fi
                 ;;
             6)
                 mods_list
