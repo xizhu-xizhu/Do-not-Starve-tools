@@ -14,6 +14,19 @@ server_bin() {
     else echo ""; fi
 }
 
+# 某分片真实服务端进程的 pid（排除 SCREEN 外壳进程）
+server_pid() {
+    local id="$1" shard="$2" p
+    for p in $(pgrep -f -- "-conf_dir DST_${id} -shard ${shard}" 2>/dev/null); do
+        case "$(cat "/proc/$p/comm" 2>/dev/null)" in
+            dontstarve*|*nullrenderer*) echo "$p"; return 0 ;;
+        esac
+    done
+    return 1
+}
+
+server_running() { server_pid "$1" "$2" >/dev/null 2>&1; }
+
 # 组装运行环境
 # 优先挂载外部 glibc 运行时（老系统），并把服务端自带的 lib64/lib32 加进去
 server_env_prefix() {
@@ -66,9 +79,9 @@ server_start_shard() {
         screen -dmS "$sess" "$bin" -conf_dir "DST_${id}" -shard "$shard"
     ) || die "启动 $shard 失败"
 
-    # 秒退检测：给 3 秒，若会话已消失则大概率配置/令牌有问题
-    sleep 3
-    if ! screen_exists "$sess"; then
+    # 秒退检测：给 5 秒，进程不在则大概率配置/令牌有问题
+    sleep 5
+    if ! server_running "$id" "$shard"; then
         err "[$shard] 启动后立即退出。日志尾部："
         echo "-----"
         tail -n 15 "$cdir/$shard/server_log.txt" 2>/dev/null || echo "（无日志）"
@@ -116,38 +129,67 @@ server_start() {
     return "$failed"
 }
 
+# 关闭单个分片：等进程自己存盘退出，绝不提前强杀
+server_stop_shard() {
+    local id="$1" shard="$2" announce="$3"
+    local sess; sess=$(screen_name "$id" "$shard")
+    local pid; pid=$(server_pid "$id" "$shard")
+
+    if [ -z "$pid" ]; then
+        warn "[$shard] 未在运行"
+        screen_exists "$sess" && screen -S "$sess" -X quit 2>/dev/null || true
+        return 0
+    fi
+
+    log "[$shard] 正在关闭（pid $pid），等待存档写入磁盘…"
+    if [ "$announce" = "1" ]; then
+        screen_send_line "$sess" 'c_announce("服务器将在 10 秒后关闭，请及时退出。")'
+        sleep 2
+    fi
+    # c_shutdown(true) 内部自带存档；不要再额外发 c_save，避免两次写盘打架
+    screen_send_line "$sess" 'c_shutdown(true)'
+
+    local i
+    for i in $(seq 1 90); do
+        kill -0 "$pid" 2>/dev/null || break
+        [ $((i % 5)) -eq 0 ] && printf '.'
+        sleep 1
+    done
+    [ $((i % 5)) -ne 0 ] && [ "$i" -gt 1 ] && printf '\n'
+
+    if kill -0 "$pid" 2>/dev/null; then
+        echo
+        warn "[$shard] 90 秒未退出，改发 SIGTERM（仍不中断写盘）"
+        kill -TERM "$pid" 2>/dev/null || true
+        for i in $(seq 1 20); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+        done
+    fi
+    if kill -0 "$pid" 2>/dev/null; then
+        warn "[$shard] SIGTERM 无效，强制结束（可能导致存档回滚）"
+        kill -KILL "$pid" 2>/dev/null || true
+        sleep 1
+    fi
+
+    screen_exists "$sess" && screen -S "$sess" -X quit 2>/dev/null || true
+    ok "[$shard] 已停止"
+}
+
 # 优雅关闭
 # server_stop [实例号] [是否发公告]
 server_stop() {
     local id="${1:-$DST_DEFAULT_ID}" announce="${2:-1}"
-    local stopped=0
+    local any=0 shard
     for shard in Master Caves; do
-        local sess; sess=$(screen_name "$id" "$shard")
-        if ! screen_exists "$sess"; then
-            continue
+        if server_running "$id" "$shard" || screen_exists "$(screen_name "$id" "$shard")"; then
+            server_stop_shard "$id" "$shard" "$announce"
+            any=1
         fi
-        if [ "$announce" = "1" ]; then
-            screen_send_line "$sess" 'c_announce("服务器将在 10 秒后关闭，请及时退出。")'
-            sleep 1
-        fi
-        screen_send_line "$sess" 'c_save()'
-        sleep 1
-        screen_send_line "$sess" 'c_shutdown(true)'
-        log "[$shard] 已发送关闭指令，等待退出..."
-        for _ in $(seq 1 20); do
-            screen_exists "$sess" || break
-            sleep 1
-        done
-        if screen_exists "$sess"; then
-            warn "[$shard] 未在 20 秒内退出，强制结束"
-            pkill -f "conf_dir DST_${id}.*-shard $shard" 2>/dev/null || true
-            sleep 1
-            screen -S "$sess" -X quit 2>/dev/null || true
-        fi
-        stopped=1
-        ok "[$shard] 已停止"
     done
-    [ "$stopped" = "0" ] && warn "实例 $id 没有正在运行的分片"
+    if [ "$any" = "0" ]; then
+        warn "存档 DST_${id} 没有正在运行的分片"
+    fi
     return 0
 }
 
@@ -174,10 +216,11 @@ server_status() {
         else
             port=$(ini_get "$cdir/Caves/server.ini" NETWORK server_port); port="${port:-$DEF_CAVES_PORT}"
         fi
-        local st="未运行" pt="关闭"
+        local st="未运行" pr="未运行" pt="关闭"
         screen_exists "$sess" && st="运行中"
+        server_running "$id" "$shard" && pr="运行中"
         port_in_use "$port" && pt="监听中"
-        printf '  %-8s %-10s %-8s %-10s\n' "$shard" "$st" "$st" "$port ($pt)"
+        printf '  %-8s %-10s %-8s %-10s\n' "$shard" "$st" "$pr" "$port ($pt)"
     done
 
     local ver; ver=$(steam_server_version)

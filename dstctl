@@ -68,10 +68,11 @@ dstctl ${DSTCTL_VERSION} —— 饥荒联机版（DST）云服务器管理工具
   backup restore [实例] [文件]       恢复（默认最新）
 
 其它
-  menu [实例]                        进入交互菜单
+  menu [实例]                        进入交互菜单（不带实例号会先选存档）
+  instances                          列出所有存档
 
 示例
-  dstctl install
+  dstctl menu
   dstctl cluster init 1
   dstctl token 1
   dstctl start 1
@@ -177,7 +178,11 @@ case "$cmd" in
         esac
         ;;
     menu)
-        menu_loop "${1:-$DST_DEFAULT_ID}"
+        # 不传实例号时，菜单会先让你选存档（只有一个存档则自动进入）
+        menu_loop "${1:-}"
+        ;;
+    instances|ls)
+        instance_list
         ;;
     -h|--help|help)
         usage

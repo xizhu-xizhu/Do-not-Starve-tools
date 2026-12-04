@@ -86,7 +86,8 @@ dstctl mod list | add <ID...> | remove <ID...> | update
 
 dstctl backup create|list|restore
 
-dstctl menu                    交互菜单
+dstctl menu                    交互菜单（先选存档，[S] 可随时切换）
+dstctl instances               列出所有存档
 ```
 
 所有命令默认实例为 `1`，可用 `DST_DEFAULT_ID` 或第二个参数切换。
