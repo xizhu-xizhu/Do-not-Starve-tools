@@ -37,7 +37,7 @@ dstctl ${DSTCTL_VERSION} —— 饥荒联机版（DST）云服务器管理工具
 
 安装与维护
   install                 一键安装（依赖 + SteamCMD + 游戏服务端）
-  update                  更新游戏服务端到最新版
+  update [--force]        更新游戏服务端（默认先比对版本，已是最新则跳过）
   env                     环境检测
   runtime install         安装外部 glibc 运行时（CentOS 7 等老系统）
   version                 显示版本
@@ -107,7 +107,10 @@ case "$cmd" in
         ;;
     update)
         need_root
-        steam_update_server
+        case "${1:-}" in
+            --force|-f) steam_update_server 1 ;;
+            *)          steam_update_server 0 ;;
+        esac
         ;;
     env)
         env_report

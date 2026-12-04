@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  menu.sh —— 交互式菜单
-#  交互参照同类工具的习惯：进入时先选存档（档位 | 房名），再进主菜单；
-#  主菜单里可随时 [S] 切换存档。
+#  进入时先选存档（档位 | 房名），进主菜单后可随时 [S] 切换。
+#  每个操作结束后都会提示「回车返回菜单」。
 # =============================================================================
 
 [ -n "${_DST_MENU_LOADED:-}" ] && return 0
@@ -52,7 +52,7 @@ instance_list() {
     return 0
 }
 
-# 交互选择存档；成功时把结果写入 $PICKED_ID，返回 0
+# 交互选择存档；成功时结果写入 $PICKED_ID
 instance_pick() {
     local ids; ids=$(instance_ids)
     if [ -z "$ids" ]; then
@@ -64,7 +64,6 @@ instance_pick() {
     fi
 
     local count; count=$(echo "$ids" | wc -l)
-    # 只有一个存档，直接用
     if [ "$count" -eq 1 ] && [ "${FORCE_PICK:-0}" != "1" ]; then
         PICKED_ID="$ids"
         return 0
@@ -75,7 +74,7 @@ instance_pick() {
         printf '%s请选择存档%s\n' "$C_BOLD" "$C_OFF"
         instance_list
         printf '  %-4s %s\n' "99" "创建新存档"
-        printf '  %-4s %s\n' "0" "返回"
+        printf '  %-4s %s\n' "0"  "返回"
         echo
         local sel
         read -r -p "输入档位 [$DST_DEFAULT_ID]: " sel || return 1
@@ -86,9 +85,8 @@ instance_pick() {
             99)
                 local max=0 id
                 for id in $ids; do [ "$id" -gt "$max" ] && max=$id; done
-                local new=$((max + 1))
-                if cluster_init "$new"; then
-                    PICKED_ID="$new"
+                if cluster_init "$((max + 1))"; then
+                    PICKED_ID="$((max + 1))"
                     return 0
                 fi
                 ;;
@@ -110,7 +108,7 @@ menu_header() {
     ver=$(steam_server_version)
     name=$(instance_name "$id")
     state=$(instance_state "$id")
-    clear 2>/dev/null || true
+    printf '\n'
     printf '%s%s%s\n' "$C_BLUE" "$(printf '=%.0s' {1..78})" "$C_OFF"
     printf '%s   饥荒联机版 · 云服务器管理工具 (dstctl)%s\n' "$C_BOLD" "$C_OFF"
     printf '%s%s%s\n' "$C_BLUE" "$(printf '=%.0s' {1..78})" "$C_OFF"
@@ -119,17 +117,19 @@ menu_header() {
     printf '%s%s%s\n' "$C_BLUE" "$(printf '=%.0s' {1..78})" "$C_OFF"
     printf '  %s[1] 启动%s   %s[2] 更新游戏%s   %s[3] 查看状态%s   %s[4] 关闭%s\n' \
         "$C_GREEN" "$C_OFF" "$C_YELLOW" "$C_OFF" "$C_BLUE" "$C_OFF" "$C_RED" "$C_OFF"
-    printf '  %s[5] 配置%s   %s[6] 模组%s       %s[7] 备份%s       %s[8] 恢复%s\n' \
-        "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF"
-    printf '  %s[9] 日志%s   %s[0] 环境检测%s   %s[S] 切换存档%s   %s[q] 退出%s\n' \
+    printf '  %s[5] 配置%s   %s[6] 备份%s       %s[7] 恢复%s\n' \
+        "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF" "$C_BLUE" "$C_OFF"
+    printf '  %s[8] 日志%s   %s[9] 环境检测%s   %s[S] 切换存档%s   %s[q] 退出%s\n' \
         "$C_GRAY" "$C_OFF" "$C_GRAY" "$C_OFF" "$C_GREEN" "$C_OFF" "$C_GRAY" "$C_OFF"
     printf '%s%s%s\n\n' "$C_BLUE" "$(printf '=%.0s' {1..78})" "$C_OFF"
 }
 
-# 暂停一下再回菜单
 menu_pause() {
+    # 注意：bash 的 read -p 把提示写到 stderr，若重定向 stderr 提示就没了，
+    # 所以这里用 printf 显式输出提示。
+    printf '\n—— 按回车返回菜单 ——'
+    read -r _ 2>/dev/null || true
     printf '\n'
-    read -r -p "回车返回菜单..." _ 2>/dev/null || true
 }
 
 # 修改房间配置（含令牌）
@@ -185,20 +185,9 @@ menu_loop() {
         menu_header "$id"
         read -r -p "请输入编号: " choice || break
         case "$choice" in
-            1)
-                echo
-                server_start "$id" both
-                menu_pause
-                ;;
-            2)
-                echo
-                steam_update_server
-                menu_pause
-                ;;
-            3)
-                server_status "$id"
-                menu_pause
-                ;;
+            1)  echo; server_start "$id" both;                 menu_pause ;;
+            2)  echo; steam_update_server;                     menu_pause ;;
+            3)  server_status "$id";                            menu_pause ;;
             4)
                 echo
                 if confirm "确认关闭存档 DST_${id}（会先公告并保存）？" y; then
@@ -206,33 +195,20 @@ menu_loop() {
                 fi
                 menu_pause
                 ;;
-            5)
-                menu_config "$id"
-                menu_pause
-                ;;
-            6)
-                mods_list
-                echo
-                read -r -p "输入 a<ID> 添加 / d<ID> 删除 / 回车返回: " act
-                case "$act" in
-                    a*) mods_add "${act#a}" ;;
-                    d*) mods_remove "${act#d}" ;;
-                    *) ;;
-                esac
-                menu_pause
-                ;;
+            5)  menu_config "$id";                              menu_pause ;;
+            6)  backup_create "$id"; backup_list;               menu_pause ;;
             7)
-                backup_create "$id"
                 backup_list
+                echo
+                read -r -p "输入要恢复的备份名（回车取消）: " bf
+                if [ -n "$bf" ]; then
+                    backup_restore "$id" "$DST_BACKUP_DIR/$bf"
+                else
+                    log "已取消"
+                fi
                 menu_pause
                 ;;
             8)
-                backup_list
-                read -r -p "输入要恢复的备份名（回车取消）: " bf
-                [ -n "$bf" ] && backup_restore "$id" "$DST_BACKUP_DIR/$bf"
-                menu_pause
-                ;;
-            9)
                 local cdir; cdir=$(cluster_dir "$id")
                 if [ -f "$cdir/Master/server_log.txt" ]; then
                     tail -n 40 "$cdir/Master/server_log.txt"
@@ -241,19 +217,13 @@ menu_loop() {
                 fi
                 menu_pause
                 ;;
-            0)
-                env_report
-                menu_pause
-                ;;
-            s|S)
-                FORCE_PICK=1 instance_pick && id="$PICKED_ID"
-                ;;
-            q|Q|exit)
-                break
-                ;;
+            9)  env_report;                                     menu_pause ;;
+            s|S) FORCE_PICK=1 instance_pick && id="$PICKED_ID" ;;
+            q|Q|exit) break ;;
             *)
-                warn "无效输入：$choice"
+                warn "无效输入：$choice（有效：1-9 / S / q）"
                 sleep 1
+                menu_pause
                 ;;
         esac
     done

@@ -135,15 +135,35 @@ ini_set() {
 }
 
 # ---------- 杂项 ----------
-# 取本机公网 IP（失败则回落内网）
+# 取本机公网 IP（带 1 小时缓存，避免菜单每次刷新都联网）
 public_ip() {
-    local ip
+    [ -n "${_PUBLIC_IP_CACHE:-}" ] && { echo "$_PUBLIC_IP_CACHE"; return; }
+
+    local cache="$DST_CONF_DIR/.public_ip" ts ip
+    if [ -f "$cache" ]; then
+        read -r ts ip < "$cache" 2>/dev/null || true
+        if [ -n "${ip:-}" ] && [ -n "${ts:-}" ] && \
+           [ $(( $(date +%s) - ts )) -lt 3600 ]; then
+            _PUBLIC_IP_CACHE="$ip"
+            echo "$ip"
+            return
+        fi
+    fi
+
     for u in https://api.ipify.org https://ifconfig.me/ip https://ipinfo.io/ip; do
-        ip=$(curl -fsS --max-time 5 "$u" 2>/dev/null | tr -d '[:space:]')
-        [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && { echo "$ip"; return; }
+        ip=$(curl -fsS --max-time 4 "$u" 2>/dev/null | tr -d '[:space:]')
+        [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && break
+        ip=""
     done
-    ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
-    echo "${ip:-unknown}"
+    if [ -z "$ip" ]; then
+        ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')
+    fi
+    ip="${ip:-unknown}"
+
+    ensure_dir "$DST_CONF_DIR" 2>/dev/null
+    printf '%s %s\n' "$(date +%s)" "$ip" > "$cache" 2>/dev/null || true
+    _PUBLIC_IP_CACHE="$ip"
+    echo "$ip"
 }
 
 # 人类可读大小
